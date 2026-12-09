@@ -1,0 +1,6 @@
+{
+  "name": "TrustVault",
+  "description": "Server-enforced confidential document sharing with immediate revocation and a tamper-evident append-only audit trail.",
+  "requestFramePermissions": [],
+  "majorCapabilities": []
+}
