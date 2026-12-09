@@ -763,13 +763,31 @@ class PostgresTrustVaultDb implements TrustVaultDb {
 
   async init(): Promise<void> {
     if (this.initialized) return;
-    const sql = readMigrationSql('001_initial_postgres.sql');
-    await this.pool.query(sql);
-    await this.pool.query(
-      'INSERT INTO schema_migrations (version) VALUES ($1) ON CONFLICT (version) DO NOTHING',
-      ['001_initial']
-    );
-    this.initialized = true;
+
+    // Serialize cold-start migrations across concurrent serverless instances.
+    // A dedicated client is required because PostgreSQL advisory locks are session-scoped.
+    const client = await this.pool.connect();
+    let lockAcquired = false;
+    try {
+      await client.query('SELECT pg_advisory_lock(741928364)');
+      lockAcquired = true;
+
+      const sql = readMigrationSql('001_initial_postgres.sql');
+      await client.query(sql);
+      await client.query(
+        'INSERT INTO schema_migrations (version) VALUES ($1) ON CONFLICT (version) DO NOTHING',
+        ['001_initial']
+      );
+      this.initialized = true;
+    } finally {
+      try {
+        if (lockAcquired) {
+          await client.query('SELECT pg_advisory_unlock(741928364)');
+        }
+      } finally {
+        client.release();
+      }
+    }
   }
 
   async close(): Promise<void> {
