@@ -764,13 +764,12 @@ class PostgresTrustVaultDb implements TrustVaultDb {
   async init(): Promise<void> {
     if (this.initialized) return;
 
-    // Serialize cold-start migrations across concurrent serverless instances.
-    // A dedicated client is required because PostgreSQL advisory locks are session-scoped.
+    // Serialize serverless cold-start migrations inside one transaction.
+    // Transaction-scoped advisory locks also work with transaction-pooled PostgreSQL endpoints.
     const client = await this.pool.connect();
-    let lockAcquired = false;
     try {
-      await client.query('SELECT pg_advisory_lock(741928364)');
-      lockAcquired = true;
+      await client.query('BEGIN');
+      await client.query('SELECT pg_advisory_xact_lock(741928364)');
 
       const sql = readMigrationSql('001_initial_postgres.sql');
       await client.query(sql);
@@ -778,15 +777,14 @@ class PostgresTrustVaultDb implements TrustVaultDb {
         'INSERT INTO schema_migrations (version) VALUES ($1) ON CONFLICT (version) DO NOTHING',
         ['001_initial']
       );
+
+      await client.query('COMMIT');
       this.initialized = true;
+    } catch (error) {
+      await client.query('ROLLBACK').catch(() => undefined);
+      throw error;
     } finally {
-      try {
-        if (lockAcquired) {
-          await client.query('SELECT pg_advisory_unlock(741928364)');
-        }
-      } finally {
-        client.release();
-      }
+      client.release();
     }
   }
 
